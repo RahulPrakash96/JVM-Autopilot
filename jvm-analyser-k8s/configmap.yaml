@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jvm-analyser-config
+  namespace: test-jvm-analyser-temp
+data:
+  PORT: "8080"
+  TRIGGER_TIMEOUT_SECONDS: "1200"
+
+  # Slack bot integration (optional — leave empty to disable)
+  SLACK_BOT_URL: "https://your-slack-bot.example.com"
+  SLACK_BOT_USER_ID: "YOUR_SLACK_USER_ID"
+  SLACK_BOT_USER_NAME: "your.name@example.com"
+  SLACK_BOT_CHANNEL_NAME: "your-slack-channel"
+
+  # Grafana integration (optional — leave empty to disable)
+  GRAFANA_URL: "https://grafana.example.com"
+  GRAFANA_DATASOURCE_UID: "grafanacloud-prom"
+  GRAFANA_LOKI_UID: "grafanacloud-logs"
+
+  # Prometheus (optional — for in-cluster watcher access)
+  PROMETHEUS_URL: "http://prometheus-operated.monitoring:9090"
+
+  # Kubernetes clusters — for in-cluster pod/namespace discovery
+  # Format: "context_name:display_name"
+  # Format: "context_name:display_name" — populate with your own cluster context
+  K8S_STATIC_CLUSTERS: "my-cluster-context:my-cluster"

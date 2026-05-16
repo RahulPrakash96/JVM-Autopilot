@@ -1,0 +1,14 @@
+{
+  "services": [
+    {
+      "name": "my-worker",
+      "repo_paths": [
+        "/path/to/your/repo/worker",
+        "/path/to/your/repo/common"
+      ],
+      "description": "Example worker service",
+      "log_service_name": "my-worker",
+      "source_branch": "main"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+# Environment — never commit real credentials
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# Poetry
+poetry.lock
+
+# Downloaded diagnostics (temp files)
+/tmp/jvm-analyser/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+.DS_Store

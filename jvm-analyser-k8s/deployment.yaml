@@ -1,0 +1,138 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jvm-analyser
+  namespace: test-jvm-analyser-temp
+  labels:
+    app: jvm-analyser
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jvm-analyser
+  template:
+    metadata:
+      labels:
+        app: jvm-analyser
+    spec:
+      serviceAccountName: jvm-analyser
+      containers:
+        - name: jvm-analyser
+          image: your-registry/jvm-autopilot:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            # Sensitive values from secret
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: jvm-analyser-secrets
+                  key: ANTHROPIC_API_KEY
+            - name: GCS_SA_KEY_PATH
+              value: /etc/secrets/gcs-key.json
+            # Configuration from ConfigMap
+            - name: PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: jvm-analyser-config
+                  key: PORT
+            - name: TRIGGER_TIMEOUT_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: jvm-analyser-config
+                  key: TRIGGER_TIMEOUT_SECONDS
+            # Optional: Slack integration (leave empty to disable)
+            - name: SLACK_BOT_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: jvm-analyser-config
+                  key: SLACK_BOT_URL
+            - name: SLACK_BOT_USER_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: jvm-analyser-config
+                  key: SLACK_BOT_USER_ID
+            - name: SLACK_BOT_USER_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: jvm-analyser-config
+                  key: SLACK_BOT_USER_NAME
+            - name: SLACK_BOT_CHANNEL_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: jvm-analyser-config
+                  key: SLACK_BOT_CHANNEL_NAME
+            # Optional: Grafana (leave empty to disable)
+            - name: GRAFANA_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: jvm-analyser-config
+                  key: GRAFANA_URL
+            - name: GRAFANA_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: jvm-analyser-secrets
+                  key: GRAFANA_API_KEY
+                  optional: true
+            - name: GRAFANA_DATASOURCE_UID
+              valueFrom:
+                configMapKeyRef:
+                  name: jvm-analyser-config
+                  key: GRAFANA_DATASOURCE_UID
+            - name: GRAFANA_LOKI_UID
+              valueFrom:
+                configMapKeyRef:
+                  name: jvm-analyser-config
+                  key: GRAFANA_LOKI_UID
+            # Optional: Prometheus (for in-cluster k8s watcher access)
+            - name: PROMETHEUS_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: jvm-analyser-config
+                  key: PROMETHEUS_URL
+            # Kubernetes clusters for in-cluster pod discovery
+            - name: K8S_STATIC_CLUSTERS
+              valueFrom:
+                configMapKeyRef:
+                  name: jvm-analyser-config
+                  key: K8S_STATIC_CLUSTERS
+            # GitHub token for source file fetching + PR creation
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: jvm-analyser-secrets
+                  key: GITHUB_TOKEN
+                  optional: true
+          volumeMounts:
+            - name: gcs-key
+              mountPath: /etc/secrets
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: gcs-key
+          secret:
+            secretName: jvm-analyser-secrets
+            items:
+              - key: GCS_SA_KEY_JSON
+                path: gcs-key.json
+            defaultMode: 0400

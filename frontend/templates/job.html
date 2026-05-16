@@ -1,0 +1,1599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ job.pod }} — JVM Autopilot</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50:  '#eef3fd',
+              100: '#d8e5fb',
+              400: '#6694f0',
+              500: '#306bea',
+              600: '#1e56ce',
+              700: '#1544ab',
+            },
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+        }
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="min-h-screen bg-gray-50 text-gray-900 flex flex-col font-sans">
+
+  <!-- Header -->
+  <header class="border-b border-gray-200 bg-white sticky top-0 z-10">
+    <div class="max-w-7xl mx-auto px-6 h-14 flex items-center justify-between gap-4">
+      <a href="/" class="flex items-center gap-2.5 hover:opacity-80 transition-opacity">
+        <svg class="h-6 w-auto" viewBox="0 0 24 24" fill="none" stroke="#306bea" stroke-width="2" xmlns="http://www.w3.org/2000/svg">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/>
+        </svg>
+        <span class="text-[15px] font-semibold tracking-tight text-gray-900">JVM Autopilot</span>
+      </a>
+      <a href="/" class="text-sm text-gray-500 hover:text-brand-500 flex items-center gap-1.5 transition-colors border border-gray-200 hover:border-brand-200 rounded-lg px-3 py-1.5 hover:bg-brand-50">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+        </svg>
+        New analysis
+      </a>
+    </div>
+  </header>
+
+  <!-- Main layout: left = cards, right = file viewer (shown when a file is selected) -->
+  <div class="flex flex-1 overflow-hidden">
+
+    <!-- Left panel -->
+    <main class="flex-1 max-w-7xl mx-auto w-full px-6 py-8 overflow-y-auto" id="mainPanel">
+
+      <!-- Job header -->
+      <div class="mb-6">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 class="text-2xl font-bold font-mono">{{ job.pod }}</h2>
+            <div class="flex flex-wrap items-center gap-3 mt-2 text-sm text-gray-500">
+              <span class="flex items-center gap-1">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M5 12h14M12 5l7 7-7 7"/>
+                </svg>
+                {{ job.cluster }}
+              </span>
+              <span class="text-gray-300">·</span>
+              <span class="uppercase text-xs font-medium">{{ job.env }}</span>
+              <span class="text-gray-300">·</span>
+              <span>Job <code class="font-mono text-xs bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">{{ job.job_id }}</code></span>
+            </div>
+          </div>
+          <div id="statusBadge" class="shrink-0"></div>
+        </div>
+
+        <!-- Download progress bar (shown while downloading) -->
+        <div id="downloadBar" class="hidden mt-4 flex items-center gap-3 text-sm text-gray-500">
+          <svg class="w-4 h-4 animate-spin shrink-0 text-brand-500" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+          </svg>
+          Downloading diagnostic files from GCS…
+        </div>
+      </div>
+
+      <!-- Diagnostics grid -->
+      <div class="flex items-center gap-2 mb-3 mt-2">
+        <p class="text-xs font-semibold uppercase tracking-wider text-gray-400">Available Diagnostics</p>
+        <div class="flex-1 h-px bg-gray-100"></div>
+      </div>
+      <div id="diagnosticsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+
+      <!-- Prometheus metrics charts -->
+      <div id="metricsSection" class="hidden mt-10">
+        <div class="flex items-center justify-between mb-4">
+          <div class="flex items-center gap-2">
+            <div class="w-6 h-6 rounded bg-orange-500/15 flex items-center justify-center shrink-0">
+              <svg class="w-3.5 h-3.5 text-orange-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+              </svg>
+            </div>
+            <h3 class="text-sm font-semibold text-gray-700">Prometheus Metrics <span class="text-gray-400 font-normal text-xs ml-1">last 3h</span></h3>
+          </div>
+        </div>
+        <!-- Fetching indicator -->
+        <div id="metricsFetching" class="hidden flex items-center gap-2 text-sm text-orange-600 mb-4">
+          <svg class="w-4 h-4 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+          </svg>
+          Fetching Prometheus metrics…
+        </div>
+        <div id="metricsChartsGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-5"></div>
+      </div>
+
+      <!-- Grafana logs -->
+      <div id="logsSection" class="hidden mt-10">
+        <div class="flex items-center justify-between mb-4">
+          <div class="flex items-center gap-2">
+            <div class="w-6 h-6 rounded bg-violet-500/15 flex items-center justify-center shrink-0">
+              <svg class="w-3.5 h-3.5 text-violet-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+              </svg>
+            </div>
+            <h3 class="text-sm font-semibold text-gray-700">Grafana Logs <span class="text-gray-400 font-normal text-xs ml-1">last 1h</span></h3>
+          </div>
+        </div>
+        <!-- Fetching indicator -->
+        <div id="logsFetching" class="hidden flex items-center gap-2 text-sm text-violet-600 mb-4">
+          <svg class="w-4 h-4 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+          </svg>
+          Fetching Grafana logs…
+        </div>
+        <!-- Logs fetched status -->
+        <div id="logsComplete" class="hidden flex items-center gap-2 text-sm text-violet-600">
+          <svg class="w-5 h-5 text-violet-600" fill="currentColor" viewBox="0 0 20 20">
+            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/>
+          </svg>
+          Fetch complete
+        </div>
+        <div id="logsEmpty" class="hidden text-sm text-gray-500 italic p-4">(No logs found. Service may not have log_service_name configured)</div>
+      </div>
+
+      <!-- Completed action bar -->
+      <div id="actionBar" class="hidden mt-8 flex flex-wrap gap-3">
+        <button onclick="copyAllPaths()"
+          class="flex items-center gap-2 bg-white hover:bg-gray-50 text-sm text-gray-600
+                 px-4 py-2.5 rounded-lg transition-colors border border-gray-200 hover:border-gray-300">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+          </svg>
+          Copy all GCS paths
+        </button>
+        <button id="aiAnalyzeBtn" onclick="triggerAIAnalysis()"
+          class="flex items-center gap-1.5 bg-white hover:bg-gray-50 text-xs text-gray-500
+                 px-3 py-2 rounded-lg transition-colors border border-gray-200">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/>
+          </svg>
+          Re-analyze
+        </button>
+        {% if job.service_name %}
+        <button id="fixCodeBtn" onclick="triggerCodeFix()" disabled
+          class="flex items-center gap-2 bg-emerald-700 text-sm text-white
+                 px-4 py-2.5 rounded-lg transition-colors border border-emerald-600 opacity-50 cursor-not-allowed">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>
+          </svg>
+          Fix Code &amp; Raise PR
+        </button>
+        {% else %}
+        <button id="fixCodeBtn" disabled
+          title="Select a registered service when creating the job to enable code fixes"
+          class="flex items-center gap-2 bg-gray-300 text-sm text-gray-500
+                 px-4 py-2.5 rounded-lg border border-gray-300 opacity-60 cursor-not-allowed">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>
+          </svg>
+          Fix Code &amp; Raise PR
+        </button>
+        {% endif %}
+      </div>
+
+      <!-- AI findings panel -->
+      <div id="aiPanel" class="mt-8">
+
+        <!-- Loading state -->
+        <div id="aiLoading" class="hidden bg-brand-50 border border-brand-200 rounded-xl p-6">
+          <div class="flex items-center gap-3 text-sm text-brand-600">
+            <svg class="w-5 h-5 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+            </svg>
+            Claude is analyzing your diagnostics — this can take 30–60 seconds…
+          </div>
+        </div>
+
+        <!-- AI error state -->
+        <div id="aiError" class="hidden bg-red-50 border border-red-200 rounded-xl p-6">
+          <p class="text-sm font-medium text-red-700">AI analysis failed</p>
+          <p id="aiErrorMessage" class="text-red-500 text-sm mt-1 font-mono break-all"></p>
+        </div>
+
+        <!-- Results -->
+        <div id="aiResults" class="hidden space-y-5">
+
+          <!-- Header -->
+          <div class="flex items-center gap-2">
+            <div class="w-7 h-7 rounded-lg bg-violet-600 flex items-center justify-center shrink-0">
+              <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/>
+              </svg>
+            </div>
+            <h3 class="text-base font-semibold text-gray-800">AI Analysis</h3>
+          </div>
+
+          <!-- Summary + Root cause -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="bg-white border border-gray-200 rounded-xl p-5">
+              <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2">Summary</p>
+              <p id="aiSummary" class="text-sm text-gray-700 leading-relaxed"></p>
+            </div>
+            <div class="bg-amber-50 border border-amber-200 rounded-xl p-5">
+              <p class="text-xs font-semibold uppercase tracking-wider text-amber-600 mb-2">Root Cause</p>
+              <p id="aiRootCause" class="text-sm text-gray-700 leading-relaxed"></p>
+            </div>
+          </div>
+
+          <!-- Interactive memory region cards -->
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-3">Memory Regions <span class="normal-case font-normal text-gray-400 ml-1">— click any card to explore</span></p>
+            <div id="memoryRegionCards" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+          </div>
+
+          <!-- Findings -->
+          <div class="bg-white border border-gray-200 rounded-xl p-5">
+            <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-3">Findings</p>
+            <div id="aiFindings" class="space-y-3"></div>
+          </div>
+
+          <!-- Thread analysis -->
+          <div class="bg-white border border-gray-200 rounded-xl p-5">
+            <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2">Thread Analysis</p>
+            <p id="aiThreadAnalysis" class="text-sm text-gray-600 leading-relaxed"></p>
+          </div>
+
+          <!-- Recommendations -->
+          <div class="bg-green-50 border border-green-200 rounded-xl p-5">
+            <p class="text-xs font-semibold uppercase tracking-wider text-green-700 mb-3">Recommendations</p>
+            <div id="aiNoActionBanner" class="hidden mb-3 flex items-start gap-3 bg-green-100 border border-green-300 rounded-lg px-4 py-3">
+              <svg class="w-5 h-5 text-green-600 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+              </svg>
+              <p class="text-sm font-medium text-green-800">No action required — all JVM metrics are within healthy ranges. No intervention needed at this time.</p>
+            </div>
+            <ol id="aiRecommendations" class="space-y-2 list-decimal list-inside marker:text-gray-400"></ol>
+          </div>
+
+        </div><!-- end aiResults -->
+      </div><!-- end aiPanel -->
+
+      {% if job.service_name %}
+      <!-- Fix Code panel -->
+      <div id="fixPanel" class="hidden mt-6 bg-emerald-50 border border-emerald-200 rounded-xl p-6 space-y-4">
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>
+          </svg>
+          <p class="text-sm font-semibold text-emerald-700">Code Fix — <span class="font-mono text-emerald-600">{{ job.service_name }}</span></p>
+        </div>
+      {% else %}
+      <!-- No service linked — show explanation panel instead of fix panel -->
+      <div id="fixPanel" class="hidden mt-6 bg-gray-50 border border-gray-200 rounded-xl p-5">
+        <div class="flex items-start gap-3">
+          <svg class="w-5 h-5 text-gray-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+          </svg>
+          <div>
+            <p class="text-sm font-semibold text-gray-700 mb-1">No service linked</p>
+            <p class="text-sm text-gray-500">To enable automated code fixes, select a registered service when creating the job. The service must have <code class="bg-gray-100 px-1 rounded">repo_paths</code> configured in <code class="bg-gray-100 px-1 rounded">services.json</code>.</p>
+          </div>
+        </div>
+      {% endif %}
+        <div id="fixLoading" class="flex items-center gap-3 text-sm text-emerald-700">
+          <svg class="w-4 h-4 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+          </svg>
+          <span id="fixLoadingText">Analysing recommendations and reading source files…</span>
+        </div>
+        <div id="fixDone" class="hidden">
+          <p class="text-sm text-emerald-700 mb-2">PR raised successfully.</p>
+          <a id="fixPrLink" href="#" target="_blank"
+            class="inline-flex items-center gap-2 text-sm text-emerald-600 underline hover:text-emerald-700">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
+            </svg>
+            View PR on GitHub
+          </a>
+        </div>
+        <div id="fixNoFix" class="hidden flex items-start gap-3 bg-blue-50 border border-blue-200 rounded-lg px-4 py-3">
+          <svg class="w-4 h-4 text-blue-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+          </svg>
+          <p id="fixNoFixReason" class="text-sm text-blue-700"></p>
+        </div>
+        <div id="fixError" class="hidden text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-2"></div>
+      </div>
+
+      <!-- ── Interactive chat panel ──────────────────────────────────────── -->
+      <div id="chatPanel" class="mt-8">
+        <!-- Header -->
+        <div class="flex items-center gap-2 mb-4">
+          <div class="w-7 h-7 rounded-lg bg-brand-500 flex items-center justify-center shrink-0">
+            <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/>
+            </svg>
+          </div>
+          <h3 class="text-base font-semibold text-gray-800">Continue Investigation</h3>
+          <span class="text-xs text-gray-400 font-normal ml-1">Ask follow-up questions about this analysis</span>
+        </div>
+
+        <!-- Messages -->
+        <div id="chatMessages"
+          class="space-y-4 max-h-[520px] overflow-y-auto mb-4 p-5 bg-white border border-gray-200 rounded-xl scroll-smooth">
+          <div id="chatStatusMsg" class="flex flex-col items-center gap-2 py-2">
+            <p id="chatWaiting" class="text-xs text-gray-400 text-center select-none">
+              Analysis in progress — chat will open once complete.
+            </p>
+            <p id="chatReady" class="hidden text-xs text-gray-400 text-center select-none">
+              Claude has full context of your diagnostic files and the analysis above.
+            </p>
+          </div>
+        </div>
+
+        <!-- Input row -->
+        <div class="flex gap-2 items-end">
+          <textarea id="chatInput" rows="2"
+            placeholder="e.g. Can you check if there are any BLOCKED threads? What's causing the metaspace growth?"
+            class="flex-1 text-sm border border-gray-200 rounded-xl px-4 py-3 resize-none
+                   focus:outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-100
+                   placeholder-gray-400 leading-relaxed"
+            onkeydown="chatKeydown(event)"></textarea>
+          <button id="chatSendBtn" onclick="sendChat()"
+            class="flex items-center gap-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-50
+                   disabled:cursor-not-allowed text-white text-sm px-4 py-3 rounded-xl
+                   transition-colors shrink-0 self-end">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
+            </svg>
+            Send
+          </button>
+        </div>
+        <p class="text-xs text-gray-400 mt-2">Shift+Enter for newline · Enter to send</p>
+      </div>
+
+      <!-- Error panel -->
+      <div id="errorPanel" class="hidden mt-6 bg-red-50 border border-red-200 rounded-xl p-6">
+        <div class="flex items-start gap-3">
+          <svg class="w-5 h-5 text-red-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+          </svg>
+          <div>
+            <p class="font-medium text-red-700 text-sm">Collection failed</p>
+            <p id="errorMessage" class="text-red-500 text-sm mt-1 font-mono break-all"></p>
+          </div>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- Right panel: file viewer (hidden by default) -->
+    <aside id="viewerPanel"
+      class="hidden w-full max-w-2xl border-l border-gray-200 bg-white flex flex-col overflow-hidden">
+
+      <!-- Viewer header -->
+      <div class="flex items-center justify-between px-5 py-3 border-b border-gray-200 shrink-0">
+        <div>
+          <p id="viewerTitle" class="text-sm font-semibold text-gray-800"></p>
+          <p id="viewerMeta" class="text-xs text-gray-400 mt-0.5"></p>
+        </div>
+        <div class="flex items-center gap-2">
+          <a id="viewerDownloadBtn" href="#"
+            class="flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-700 px-2.5 py-1.5
+                   rounded-lg border border-gray-200 hover:border-gray-300 transition-colors bg-gray-50">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+            </svg>
+            Download
+          </a>
+          <button onclick="closeViewer()"
+            class="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Viewer content -->
+      <div class="flex-1 overflow-auto p-5 bg-gray-50">
+        <div id="viewerLoading" class="hidden flex items-center gap-2 text-sm text-gray-400">
+          <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+          </svg>
+          Loading…
+        </div>
+        <pre id="viewerContent"
+          class="text-xs text-gray-700 whitespace-pre-wrap break-words leading-relaxed font-mono"></pre>
+      </div>
+    </aside>
+
+  </div><!-- end flex layout -->
+
+  <!-- Memory region drawer -->
+  <div id="memoryDrawerBackdrop"
+    class="hidden fixed inset-0 bg-black/50 z-40 backdrop-blur-sm"
+    onclick="closeMemoryDrawer()"></div>
+
+  <div id="memoryDrawer"
+    class="fixed inset-y-0 right-0 w-full max-w-xl bg-white border-l border-gray-200
+           shadow-2xl z-50 flex flex-col transform translate-x-full transition-transform duration-300 ease-out">
+
+    <!-- Drawer header -->
+    <div id="drawerHeader" class="flex items-center justify-between px-6 py-4 border-b border-gray-200 shrink-0">
+      <div class="flex items-center gap-3">
+        <div id="drawerColorDot" class="w-3 h-3 rounded-full shrink-0"></div>
+        <div>
+          <p id="drawerTitle" class="font-semibold text-gray-800 text-sm"></p>
+          <p id="drawerSize" class="text-xs text-gray-400 mt-0.5"></p>
+        </div>
+      </div>
+      <button onclick="closeMemoryDrawer()"
+        class="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Drawer content -->
+    <div class="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+
+      <!-- What is this -->
+      <section>
+        <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2">What is this?</p>
+        <p id="drawerDescription" class="text-sm text-gray-600 leading-relaxed"></p>
+      </section>
+
+      <!-- What to look for -->
+      <section>
+        <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2">What to look for</p>
+        <p id="drawerWhatToLookFor" class="text-sm text-gray-500 leading-relaxed"></p>
+      </section>
+
+      <!-- For this pod -->
+      <section>
+        <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2">For this pod</p>
+        <!-- Memory breakdown items for this region -->
+        <div id="drawerBreakdown" class="space-y-2 mb-3"></div>
+        <!-- AI findings for this region -->
+        <div id="drawerFindings" class="space-y-2"></div>
+        <p id="drawerNoFindings" class="hidden text-xs text-gray-400 italic">No specific findings for this region.</p>
+      </section>
+
+      <!-- Prometheus chart -->
+      <section id="drawerChartSection" class="hidden">
+        <p class="text-xs font-semibold uppercase tracking-wider text-orange-600 mb-3">Prometheus — last 3h</p>
+        <div style="height:180px; position:relative">
+          <canvas id="drawerChartCanvas"></canvas>
+        </div>
+        <div id="drawerChartLegend" class="mt-2 flex flex-wrap gap-x-3 gap-y-1"></div>
+      </section>
+
+      <!-- Diagnostic file -->
+      <section id="drawerFileSection" class="hidden">
+        <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2">Diagnostic file</p>
+        <button id="drawerFileBtn"
+          class="flex items-center gap-2 text-sm text-brand-500 hover:text-brand-600 px-3 py-2 rounded-lg
+                 bg-brand-50 hover:bg-brand-100 transition-colors border border-brand-200 w-full">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+          </svg>
+          <span id="drawerFileBtnLabel">View diagnostic</span>
+        </button>
+      </section>
+
+    </div>
+  </div>
+
+  <script>
+    const JOB_ID = "{{ job.job_id }}";
+
+    const ALL_DIAGNOSTICS = [
+      { key: "heap_dump",       label: "Heap Dump",          desc: "Full heap snapshot (.hprof)",       binary: true  },
+      { key: "thread_dump",     label: "Thread Dump",        desc: "All thread stack traces",           binary: false },
+      { key: "nmt",             label: "Native Memory",      desc: "NMT summary (heap, threads, GC…)", binary: false },
+      { key: "metaspace",       label: "Metaspace",          desc: "Class metadata memory report",      binary: false },
+      { key: "class_histogram", label: "Class Histogram",    desc: "Instance counts & sizes",           binary: false },
+      { key: "heap_info",       label: "Heap Info",          desc: "Region summary (young/old/G1)",     binary: false },
+      { key: "code_cache",      label: "Code Cache",         desc: "JIT compiled code cache",           binary: false },
+      { key: "smaps_rollup",    label: "smaps Rollup",       desc: "OS RSS/PSS/private dirty",          binary: false },
+      { key: "native_libs",     label: "Native Libraries",   desc: "Loaded .so files from /proc",       binary: false },
+      { key: "jvm_flags",       label: "JVM Flags",          desc: "Active -XX flags (-Xmx, GC…)",     binary: false },
+      { key: "process_status",  label: "Process Status",     desc: "VmRSS, VmPeak, thread count",       binary: false },
+      { key: "jfr_profile",     label: "JFR Profile",        desc: "CPU, allocs, GC, locks (60s)",      binary: true  },
+    ];
+
+    // Restrict to the commands selected for this job (null = all)
+    const _jobCommands = {{ (job.commands | tojson) if job.commands else 'null' }};
+    const DIAGNOSTICS = _jobCommands
+      ? ALL_DIAGNOSTICS.filter(d => _jobCommands.includes(d.key))
+      : ALL_DIAGNOSTICS;
+
+    let currentStatus = "{{ job.status }}";
+    let downloadStatus = "{{ job.download_status }}";
+    let aiAnalysisStatus = "{{ job.ai_analysis_status }}";
+    let gcsPathsData = {};
+    let localFilesData = {};
+    let pollTimer = null;
+    let _animStep = 0;
+    const ANIM_INTERVAL_MS = 4000;
+    let _aiResultRendered = false;
+    let _chatHistoryLoaded = false;
+    let _aiTriggered = false;
+
+    // ── Status badge ──────────────────────────────────────────────────────────
+
+    function renderStatusBadge(status) {
+      const badge = document.getElementById('statusBadge');
+      const cfg = {
+        running:   { bg: 'bg-yellow-50 border-yellow-300',   text: 'text-yellow-700', dot: 'bg-yellow-500 animate-pulse', label: 'Collecting…' },
+        completed: { bg: 'bg-green-50 border-green-300',     text: 'text-green-700',  dot: 'bg-green-500',                label: 'Completed'    },
+        failed:    { bg: 'bg-red-50 border-red-300',         text: 'text-red-600',    dot: 'bg-red-500',                  label: 'Failed'       },
+        pending:   { bg: 'bg-gray-100 border-gray-200',      text: 'text-gray-500',   dot: 'bg-gray-400 animate-pulse',   label: 'Pending'      },
+      };
+      const c = cfg[status] || cfg.pending;
+      badge.innerHTML = `
+        <span class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-sm font-medium ${c.bg} ${c.text}">
+          <span class="w-2 h-2 rounded-full ${c.dot}"></span>${c.label}
+        </span>`;
+    }
+
+    // ── Grid ──────────────────────────────────────────────────────────────────
+
+    function renderGrid() {
+      const isRunning = currentStatus === 'running' || currentStatus === 'pending';
+      document.getElementById('diagnosticsGrid').innerHTML = DIAGNOSTICS.map(diag => {
+        const gcsPath   = gcsPathsData[diag.key]   || null;
+        const localPath = localFilesData[diag.key] || null;
+        const isReady   = !!localPath;
+        const hasGcs    = !!gcsPath;
+
+        let cardStatus;
+        if (isReady || (hasGcs && diag.binary)) {
+          cardStatus = 'done';
+        } else if (hasGcs && downloadStatus === 'downloading') {
+          cardStatus = 'downloading';
+        } else if (currentStatus === 'completed' || currentStatus === 'failed') {
+          cardStatus = hasGcs ? 'done' : 'skipped';
+        } else {
+          cardStatus = isRunning ? getAnimatedState(diag.key) : 'pending';
+        }
+
+        return buildCard(diag, cardStatus, gcsPath, localPath);
+      }).join('');
+    }
+
+    function buildCard(diag, cardStatus, gcsPath, localPath) {
+      const borders = {
+        pending:     'border-gray-200',
+        collecting:  'border-yellow-300',
+        downloading: 'border-brand-300',
+        done:        'border-green-300',
+        skipped:     'border-gray-200',
+      };
+      const icons = {
+        pending:     pendingIcon(),
+        collecting:  spinnerIcon('text-yellow-500'),
+        downloading: spinnerIcon('text-brand-500'),
+        done:        doneIcon(),
+        skipped:     skippedIcon(),
+      };
+      const statusLabel = {
+        pending:     '<span class="text-gray-400 text-xs">Waiting</span>',
+        collecting:  '<span class="text-yellow-600 text-xs">Collecting…</span>',
+        downloading: '<span class="text-brand-500 text-xs">Downloading…</span>',
+        done:        '',
+        skipped:     '<span class="text-gray-400 text-xs">Skipped</span>',
+      };
+
+      const actionRow = buildActionRow(diag, gcsPath, localPath, cardStatus);
+
+      return `
+        <div class="bg-white border ${borders[cardStatus] || 'border-gray-200'} rounded-xl p-4 transition-all duration-300 shadow-sm">
+          <div class="flex items-start gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-sm font-medium text-gray-800">${diag.label}</p>
+                ${icons[cardStatus] || pendingIcon()}
+              </div>
+              <p class="text-xs text-gray-400 mt-0.5">${diag.desc}</p>
+              ${statusLabel[cardStatus] || ''}
+            </div>
+          </div>
+          ${actionRow}
+        </div>`;
+    }
+
+    function buildActionRow(diag, gcsPath, localPath, cardStatus) {
+      if (!gcsPath && cardStatus !== 'done') return '';
+
+      const parts = [];
+
+      // View button (text files that have been downloaded locally)
+      if (localPath && !diag.binary) {
+        parts.push(`
+          <button onclick="openViewer('${diag.key}', '${diag.label}')"
+            class="flex items-center gap-1 text-xs text-brand-500 hover:text-brand-600 px-2 py-1 rounded
+                   hover:bg-brand-50 transition-colors">
+            ${eyeIcon()} View
+          </button>`);
+      }
+
+      // Download button
+      if (gcsPath) {
+        parts.push(`
+          <a href="/api/download/${JOB_ID}/${diag.key}"
+            class="flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 px-2 py-1 rounded
+                   hover:bg-gray-100 transition-colors">
+            ${downloadIcon()} Download
+          </a>`);
+      }
+
+      // GCS console link + copy
+      if (gcsPath) {
+        parts.push(`
+          <button onclick="copyPath('${gcsPath}')"
+            class="flex items-center gap-1 text-xs text-gray-400 hover:text-gray-600 px-2 py-1 rounded
+                   hover:bg-gray-100 transition-colors">
+            ${copyIcon()} Copy path
+          </button>`);
+        parts.push(`
+          <a href="${gcsConsoleUrl(gcsPath)}" target="_blank" rel="noopener"
+            class="flex items-center gap-1 text-xs text-gray-400 hover:text-gray-600 px-2 py-1 rounded
+                   hover:bg-gray-100 transition-colors">
+            ${externalIcon()} GCS
+          </a>`);
+      }
+
+      if (!parts.length) return '';
+      return `<div class="mt-3 pt-3 border-t border-gray-100 flex flex-wrap gap-1">${parts.join('')}</div>`;
+    }
+
+    // ── Animated collecting state ─────────────────────────────────────────────
+
+    function getAnimatedState(key) {
+      const idx = DIAGNOSTICS.findIndex(d => d.key === key);
+      return idx < _animStep ? 'collecting' : 'pending';
+    }
+
+    function startAnimation() {
+      if (_animStep >= DIAGNOSTICS.length) return;
+      setTimeout(() => {
+        _animStep++;
+        if (currentStatus === 'running') {
+          renderGrid();
+          startAnimation();
+        }
+      }, ANIM_INTERVAL_MS);
+    }
+
+    // ── File viewer ───────────────────────────────────────────────────────────
+
+    async function openViewer(commandType, label) {
+      const panel = document.getElementById('viewerPanel');
+      const content = document.getElementById('viewerContent');
+      const loading = document.getElementById('viewerLoading');
+      const title = document.getElementById('viewerTitle');
+      const meta = document.getElementById('viewerMeta');
+      const dlBtn = document.getElementById('viewerDownloadBtn');
+
+      panel.classList.remove('hidden');
+      title.textContent = label;
+      meta.textContent = commandType;
+      dlBtn.href = `/api/download/${JOB_ID}/${commandType}`;
+      content.textContent = '';
+      loading.classList.remove('hidden');
+
+      try {
+        const res = await fetch(`/api/view/${JOB_ID}/${commandType}`);
+        if (!res.ok) throw new Error(await res.text());
+        const text = await res.text();
+        content.textContent = text;
+        meta.textContent = `${commandType} · ${formatBytes(new TextEncoder().encode(text).length)}`;
+      } catch (e) {
+        content.textContent = `Error loading file: ${e.message}`;
+      } finally {
+        loading.classList.add('hidden');
+      }
+    }
+
+    function closeViewer() {
+      document.getElementById('viewerPanel').classList.add('hidden');
+    }
+
+    // ── Polling ───────────────────────────────────────────────────────────────
+
+    async function poll() {
+      try {
+        const res = await fetch(`/api/status/${JOB_ID}`);
+        if (!res.ok) return;
+        const data = await res.json();
+
+        currentStatus    = data.status;
+        downloadStatus   = data.download_status;
+        aiAnalysisStatus = data.ai_analysis_status || aiAnalysisStatus;
+        gcsPathsData     = data.gcs_paths || {};
+        localFilesData   = data.local_files || {};
+
+        renderStatusBadge(data.status);
+        renderGrid();
+
+        if (data.grafana_ready) loadGrafanaCharts();
+
+        // Show grafana fetching indicator
+        if (data.grafana_fetching) {
+          document.getElementById('metricsSection').classList.remove('hidden');
+          document.getElementById('metricsFetching').classList.remove('hidden');
+        }
+
+        // Show logs section and handle logs fetching
+        if (data.grafana_logs !== undefined && data.grafana_logs !== null || data.logs_fetching) {
+          document.getElementById('logsSection').classList.remove('hidden');
+          if (data.logs_fetching) {
+            document.getElementById('logsFetching').classList.remove('hidden');
+            document.getElementById('logsComplete').classList.add('hidden');
+            document.getElementById('logsEmpty').classList.add('hidden');
+          } else if (data.grafana_logs) {
+            // Non-empty string — logs available
+            document.getElementById('logsFetching').classList.add('hidden');
+            document.getElementById('logsComplete').classList.remove('hidden');
+            document.getElementById('logsEmpty').classList.add('hidden');
+          } else {
+            // Empty string — fetch completed but no logs found
+            document.getElementById('logsFetching').classList.add('hidden');
+            document.getElementById('logsComplete').classList.add('hidden');
+            document.getElementById('logsEmpty').classList.remove('hidden');
+          }
+        }
+
+        // Download progress bar
+        const dlBar = document.getElementById('downloadBar');
+        if (data.status === 'completed' && data.download_status === 'downloading') {
+          dlBar.classList.remove('hidden');
+        } else {
+          dlBar.classList.add('hidden');
+        }
+
+        // Restore chat history on first poll
+        if (!_chatHistoryLoaded && data.chat_history && data.chat_history.length) {
+          _loadChatHistory(data.chat_history);
+        }
+
+        // Render AI result if already done
+        if (!_aiResultRendered && data.ai_analysis_status === 'ready' && data.ai_analysis) {
+          renderAIResult(data.ai_analysis);
+        }
+
+        // Show AI loading state if analysis is already in progress (backend started it)
+        if (data.ai_analysis_status === 'running' || data.ai_analysis_status === 'parsing_heap') {
+          document.getElementById('aiLoading').classList.remove('hidden');
+          document.getElementById('aiError').classList.add('hidden');
+          document.getElementById('aiResults').classList.add('hidden');
+          if (!aiPollTimer) aiPollTimer = setInterval(pollAIResult, 3000);
+        }
+
+        // Show action bar and stop polling as soon as downloads are done.
+        // Grafana metrics and logs run in parallel — they must NOT block this.
+        if (data.status === 'completed' && data.download_status !== 'downloading') {
+          document.getElementById('actionBar').classList.remove('hidden');
+          stopPolling();
+          // Auto-trigger if backend hasn't started yet
+          if (data.ai_analysis_status === 'idle' && !_aiTriggered) {
+            _aiTriggered = true;
+            triggerAIAnalysis();
+          // Backend already started (e.g. parsing_heap or running) — just start result polling
+          } else if (data.ai_analysis_status === 'parsing_heap' || data.ai_analysis_status === 'running') {
+            document.getElementById('aiLoading').classList.remove('hidden');
+            document.getElementById('aiError').classList.add('hidden');
+            document.getElementById('aiResults').classList.add('hidden');
+            if (!aiPollTimer) aiPollTimer = setInterval(pollAIResult, 3000);
+          }
+        } else if (data.status === 'failed' && !data.grafana_fetching && !data.logs_fetching) {
+          document.getElementById('errorPanel').classList.remove('hidden');
+          document.getElementById('errorMessage').textContent = data.error || 'Unknown error';
+          stopPolling();
+        }
+      } catch (e) {
+        console.error('Poll error:', e);
+      }
+    }
+
+    function _loadChatHistory(history) {
+      if (!history || history.length === 0) return;
+      _chatHistoryLoaded = true;
+      // Hide the status placeholder since we have real history
+      const statusMsg = document.getElementById('chatStatusMsg');
+      if (statusMsg) statusMsg.classList.add('hidden');
+      for (const msg of history) {
+        const html = msg.role === 'user'
+          ? escHtml(msg.content).replace(/\n/g, '<br>')
+          : _renderMarkdown(msg.content);
+        _appendChatBubble(msg.role, html);
+      }
+    }
+
+    function stopPolling() {
+      if (pollTimer) clearInterval(pollTimer);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    function copyPath(path) {
+      navigator.clipboard.writeText(path);
+      showToast('GCS path copied');
+    }
+
+    function copyAllPaths() {
+      const all = Object.values(gcsPathsData).join('\n');
+      navigator.clipboard.writeText(all);
+      showToast(`Copied ${Object.keys(gcsPathsData).length} paths`);
+    }
+
+    function showToast(msg) {
+      const t = document.createElement('div');
+      t.textContent = msg;
+      t.className = 'fixed bottom-6 left-1/2 -translate-x-1/2 bg-gray-800 text-white text-sm px-4 py-2 rounded-full shadow-lg z-50 pointer-events-none transition-opacity';
+      document.body.appendChild(t);
+      setTimeout(() => t.remove(), 2000);
+    }
+
+    function gcsConsoleUrl(gcsPath) {
+      if (!gcsPath.startsWith('gs://')) return '#';
+      const np = gcsPath.slice(5);
+      const si = np.indexOf('/');
+      if (si === -1) return '#';
+      return `https://console.cloud.google.com/storage/browser/_details/${np.slice(0, si)}/${np.slice(si + 1)}`;
+    }
+
+    function formatBytes(b) {
+      if (b < 1024) return b + ' B';
+      if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+      return (b / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    // ── SVG icons ─────────────────────────────────────────────────────────────
+
+    function spinnerIcon(color = 'text-gray-400') {
+      return `<svg class="w-4 h-4 ${color} animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
+        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg>`;
+    }
+    function doneIcon() {
+      return `<svg class="w-4 h-4 text-green-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>`;
+    }
+    function skippedIcon() {
+      return `<svg class="w-4 h-4 text-gray-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12H4"/></svg>`;
+    }
+    function pendingIcon() {
+      return `<svg class="w-4 h-4 text-gray-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" stroke-width="2"/></svg>`;
+    }
+    function copyIcon() {
+      return `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+          d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>`;
+    }
+    function externalIcon() {
+      return `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+          d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>`;
+    }
+    function downloadIcon() {
+      return `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+          d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>`;
+    }
+    function eyeIcon() {
+      return `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+          d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+          d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>`;
+    }
+
+    // ── Prometheus charts ─────────────────────────────────────────────────────
+
+    let _grafanaFetched = false;
+    let _grafanaChartData = null;  // kept for drawer usage
+    const _liveCharts = [];
+
+    function fmtTime(unix_s) {
+      return new Date(unix_s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    }
+
+    async function loadGrafanaCharts() {
+      if (_grafanaFetched) return;
+      _grafanaFetched = true;
+      document.getElementById('metricsSection').classList.remove('hidden');
+      document.getElementById('metricsFetching').classList.add('hidden');
+      try {
+        const res = await fetch(`/api/grafana-data/${JOB_ID}`);
+        if (!res.ok) return;
+        const { charts } = await res.json();
+        _grafanaChartData = charts;
+        renderMetricsCharts(charts);
+      } catch (e) {
+        console.warn('Grafana chart load failed:', e);
+      }
+    }
+
+    function buildChartJsDatasets(chartSpec, allTs) {
+      return chartSpec.datasets.map(ds => {
+        const tsMap = Object.fromEntries(ds.data.map(p => [p.t, p.v]));
+        return {
+          label: ds.label,
+          data: allTs.map(t => tsMap[t] ?? null),
+          borderColor: ds.color || '#7c3aed',
+          backgroundColor: 'transparent',
+          borderWidth: 1.5,
+          borderDash: ds.dashed ? [4, 3] : [],
+          pointRadius: 0,
+          spanGaps: true,
+          tension: 0.3,
+        };
+      });
+    }
+
+    function renderSingleChart(canvas, chartSpec, height = 200) {
+      if (!chartSpec || !chartSpec.datasets || !chartSpec.datasets.length) return null;
+      const allTs = [...new Set(chartSpec.datasets.flatMap(ds => ds.data.map(p => p.t)))].sort((a, b) => a - b);
+      const labels = allTs.map(fmtTime);
+      const unit = chartSpec.unit || 'MB';
+      return new Chart(canvas, {
+        type: 'line',
+        data: { labels, datasets: buildChartJsDatasets(chartSpec, allTs) },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: { callbacks: { label: ctx => ` ${ctx.dataset.label}: ${ctx.raw !== null ? ctx.raw.toFixed(1) + ' ' + unit : 'n/a'}` } }
+          },
+          scales: {
+            x: { ticks: { color: '#6b7280', font: { size: 10 }, maxTicksLimit: 8, maxRotation: 0 }, grid: { color: '#f3f4f6' } },
+            y: { ticks: { color: '#6b7280', font: { size: 10 }, callback: v => v + ' ' + unit }, grid: { color: '#f3f4f6' }, beginAtZero: true }
+          }
+        }
+      });
+    }
+
+    function renderMetricsCharts(charts) {
+      if (!charts || !charts.length) return;
+      const grid = document.getElementById('metricsChartsGrid');
+      grid.innerHTML = '';
+      charts.forEach(chart => {
+        if (!chart.datasets || !chart.datasets.length) return;
+        const wrap = document.createElement('div');
+        wrap.className = 'bg-white border border-gray-200 rounded-xl p-5 shadow-sm';
+        wrap.innerHTML = `<p class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-4">${escHtml(chart.title)}</p>`;
+        const canvasWrap = document.createElement('div');
+        canvasWrap.style.height = '200px'; canvasWrap.style.position = 'relative';
+        const canvas = document.createElement('canvas');
+        canvasWrap.appendChild(canvas);
+        wrap.appendChild(canvasWrap);
+        // inline legend
+        const legend = document.createElement('div');
+        legend.className = 'mt-3 flex flex-wrap gap-x-4 gap-y-1';
+        chart.datasets.forEach(ds => {
+          legend.innerHTML += `<span class="flex items-center gap-1.5 text-xs text-gray-500">
+            <span class="w-3 inline-block rounded" style="height:2px;background:${ds.color};opacity:${ds.dashed ? 0.6 : 1}"></span>
+            ${escHtml(ds.label)}</span>`;
+        });
+        wrap.appendChild(legend);
+        grid.appendChild(wrap);
+        _liveCharts.push(renderSingleChart(canvas, chart));
+      });
+    }
+
+    // ── AI analysis ──────────────────────────────────────────────────────────
+
+    let aiPollTimer = null;
+
+    async function triggerAIAnalysis() {
+      const btn = document.getElementById('aiAnalyzeBtn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Analyzing…'; }
+      _aiResultRendered = false;  // allow re-render on re-analyze
+      if (aiPollTimer) { clearInterval(aiPollTimer); aiPollTimer = null; }
+
+      document.getElementById('aiLoading').classList.remove('hidden');
+      document.getElementById('aiError').classList.add('hidden');
+      document.getElementById('aiResults').classList.add('hidden');
+
+      try {
+        const res = await fetch(`/api/ai-analyze/${JOB_ID}`, { method: 'POST' });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: res.statusText }));
+          throw new Error(err.detail || res.statusText);
+        }
+        aiPollTimer = setInterval(pollAIResult, 3000);
+      } catch (e) {
+        showAIError(e.message);
+        resetAIBtn();
+      }
+    }
+
+    async function pollAIResult() {
+      try {
+        const res = await fetch(`/api/ai-result/${JOB_ID}`);
+        if (!res.ok) return;
+        const data = await res.json();
+
+        if (data.status === 'ready') {
+          clearInterval(aiPollTimer);
+          renderAIResult(data.result);  // enableFixBtn is handled inside renderAIResult
+          resetAIBtn();
+        } else if (data.status === 'failed') {
+          clearInterval(aiPollTimer);
+          showAIError(data.error || 'Unknown error');
+          resetAIBtn();
+        } else if (data.status === 'parsing_heap') {
+          const btn = document.getElementById('aiAnalyzeBtn');
+          if (btn) btn.textContent = 'Parsing heap dump…';
+        }
+      } catch (e) {
+        console.error('AI poll error:', e);
+      }
+    }
+
+    // ── Memory region config ──────────────────────────────────────────────────
+
+    const MEMORY_REGIONS = [
+      { key: 'heap',       label: 'Heap',          color: '#7c3aed',
+        breakdownMatch: /heap|old gen|young gen|eden|survivor/i,
+        findingsMatch:  /heap|oom|outofmemory|gc pressure|young gen|old gen/i,
+        chartMatch: { titleRe: /JVM Memory/i, datasetRe: /heap/i }, diagFile: 'heap_info',
+        description: "The Java managed heap is where all object instances live. It's split into Young Generation (newly allocated objects — Eden + Survivor spaces) and Old Generation (long-lived objects that survived multiple GC cycles). Heap pressure leads to more frequent GC pauses and eventually OutOfMemoryError.",
+        whatToLookFor: 'High used/max ratio (>85%) signals pressure. Rapid Old Gen growth without GC reclaiming it suggests a memory leak. The class histogram shows which object types hold the most memory.' },
+      { key: 'nonheap',    label: 'Non-Heap',      color: '#06b6d4',
+        breakdownMatch: /non.?heap used|non-heap total/i,
+        findingsMatch:  /non.?heap|metaspace|classloader|class.?leak|cglib|bytebuddy|proxy/i,
+        chartMatch: { titleRe: /JVM Memory/i, datasetRe: /nonheap/i }, diagFile: 'metaspace',
+        description: "Non-Heap is the JVM umbrella for all memory outside the managed heap: Metaspace (class definitions), Code Cache (JIT-compiled code), and Compressed Class Space. It's reported as a single figure in JVM memory stats.",
+        whatToLookFor: 'Steady non-heap growth usually means Metaspace is growing (ClassLoader leak) or Code Cache is filling up. Neither is GC-managed so high non-heap can silently push total RSS over the container limit.' },
+      { key: 'metaspace',  label: 'Metaspace',     color: '#0891b2',
+        breakdownMatch: /metaspace|class.?meta/i,
+        findingsMatch:  /metaspace|classloader|class.?leak|cglib|bytebuddy|proxy/i,
+        chartMatch: { titleRe: /JVM Memory/i, datasetRe: /nonheap/i }, diagFile: 'metaspace',
+        description: "Metaspace stores class definitions — bytecode, method signatures, constant pools. Unlike PermGen (pre-Java 8), Metaspace lives in native memory and grows dynamically.",
+        whatToLookFor: 'Growing class count without unloads = ClassLoader leak. Common causes: CGLIB/ByteBuddy proxies (Spring, Hibernate), script engines, Groovy, or hot redeployment.' },
+      { key: 'code_cache', label: 'Code Cache',    color: '#d97706',
+        breakdownMatch: /code.?cache|jit|codecache/i,
+        findingsMatch:  /code.?cache|jit|tiered|c1|c2|deoptimiz/i,
+        chartMatch: null, diagFile: 'code_cache',
+        description: "The Code Cache holds JIT-compiled native machine code. When it fills up, the JVM falls back to interpreted mode — a severe performance cliff.",
+        whatToLookFor: '"CodeCache is full" log warnings are critical. Check -XX:ReservedCodeCacheSize vs actual usage. Flushing events cause latency spikes.' },
+      { key: 'native',     label: 'Native / NMT',  color: '#059669',
+        breakdownMatch: /native|nmt|thread.?stack|internal|compiler/i,
+        findingsMatch:  /native|nmt|thread.?stack|off.?heap|direct memory/i,
+        chartMatch: { titleRe: /Container Memory/i, datasetRe: /working_set|rss/i }, diagFile: 'nmt',
+        description: "Native memory (tracked by NMT) is everything outside the heap: thread stacks, GC internals, class loading structures, JIT compiler memory. The gap between process RSS and heap+metaspace is almost entirely native.",
+        whatToLookFor: 'Large "Internal" or "Other" in NMT. Thread count × stack size (512KB–1MB each) accumulates fast. Unexplained RSS growth without heap growth = native leak.' },
+      { key: 'buffers',    label: 'Buffer Pools',  color: '#e11d48',
+        breakdownMatch: /buffer|direct.?buffer|nio|mapped/i,
+        findingsMatch:  /buffer|netty|grpc|direct|nio|bytebuf/i,
+        chartMatch: { titleRe: /Buffer/i, datasetRe: /./i }, diagFile: null,
+        description: "NIO Direct ByteBuffers and memory-mapped files live outside the heap, allocated via Unsafe. Netty (used by gRPC, Kafka clients) allocates aggressively from this pool.",
+        whatToLookFor: 'Buffer leaks never appear in heap dumps. Watch jvm_buffer_memory_used_bytes trends and NMT "Other" category for unexplained growth.' },
+      { key: 'rss',        label: 'Process RSS',   color: '#6b7280',
+        breakdownMatch: /rss|resident|process.?total|working.?set/i,
+        findingsMatch:  /rss|oomkill|cgroup|memory.?limit|container.?limit/i,
+        chartMatch: { titleRe: /Container Memory/i, datasetRe: /./i }, diagFile: 'process_status',
+        description: "Resident Set Size is the total physical RAM the process occupies — the number Kubernetes uses for OOMKill. RSS = heap + metaspace + code cache + stacks + native + shared libs.",
+        whatToLookFor: 'If RSS > 80% of the pod memory limit, the pod is at OOMKill risk. Unexplained RSS growth with stable heap = native or buffer leak.' },
+    ];
+
+    let _aiResult = null;
+    let _drawerChart = null;
+
+    function fmtMb(mb) {
+      return mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB';
+    }
+
+    // ── Memory region cards ───────────────────────────────────────────────────
+
+    function renderMemoryCards(breakdown) {
+      const container = document.getElementById('memoryRegionCards');
+      const rssRow = breakdown.find(r => /rss|total/i.test(r.label));
+      const rssMb = rssRow ? rssRow.size_mb : 0;
+
+      container.innerHTML = MEMORY_REGIONS.map(region => {
+        const matching = breakdown.filter(r => region.breakdownMatch.test(r.label));
+        const totalMb = matching.reduce((s, r) => s + r.size_mb, 0);
+        const hasData = totalMb > 0;
+        // Percentage: cap heap at 99% if > RSS (committed > resident is normal)
+        const rawPct = rssMb > 0 && hasData ? (totalMb / rssMb) * 100 : 0;
+        const pct = Math.min(99, Math.round(rawPct));
+        const dimmed = !hasData ? 'opacity-50' : '';
+
+        return `
+          <button onclick="openMemoryRegion('${region.key}')"
+            class="group ${dimmed} bg-white border border-gray-200 hover:border-brand-300 rounded-xl p-4 text-left
+                   transition-all duration-200 hover:shadow-sm hover:opacity-100 focus:outline-none">
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${region.color}"></span>
+                <span class="text-xs font-medium text-gray-600">${escHtml(region.label)}</span>
+              </div>
+              <svg class="w-3.5 h-3.5 text-gray-300 group-hover:text-brand-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+            </div>
+            <p class="text-xl font-bold font-mono ${hasData ? 'text-gray-900' : 'text-gray-300'}">
+              ${hasData ? fmtMb(totalMb) : 'not reported'}
+            </p>
+            ${hasData && pct > 0 ? `<p class="text-xs text-gray-400 mt-0.5">${pct}% of RSS</p>` : '<p class="text-xs text-gray-300 mt-0.5">click to learn more</p>'}
+            <div class="mt-3 h-1 bg-gray-100 rounded-full overflow-hidden">
+              <div class="h-full rounded-full transition-all duration-500"
+                   style="width:${pct}%;background:${region.color};opacity:${hasData ? 1 : 0.3}"></div>
+            </div>
+          </button>`;
+      }).join('');
+    }
+
+    // ── Memory region drawer ──────────────────────────────────────────────────
+
+    function openMemoryRegion(key) {
+      const region = MEMORY_REGIONS.find(r => r.key === key);
+      if (!region || !_aiResult) return;
+
+      document.getElementById('drawerColorDot').style.background = region.color;
+      document.getElementById('drawerTitle').textContent = region.label;
+
+      const matching = (_aiResult.memory_breakdown || []).filter(r => region.breakdownMatch.test(r.label));
+      const totalMb = matching.reduce((s, r) => s + r.size_mb, 0);
+      document.getElementById('drawerSize').textContent = totalMb > 0 ? fmtMb(totalMb) : 'no size data';
+      document.getElementById('drawerDescription').textContent = region.description;
+      document.getElementById('drawerWhatToLookFor').textContent = region.whatToLookFor;
+
+      document.getElementById('drawerBreakdown').innerHTML = matching.map(r =>
+        `<div class="flex items-center justify-between text-xs py-1 border-b border-gray-100">
+          <span class="text-gray-500">${escHtml(r.label)}</span>
+          <span class="font-mono text-gray-700">${fmtMb(r.size_mb)}</span>
+        </div>`
+      ).join('');
+
+      const findings = (_aiResult.findings || []).filter(f =>
+        region.findingsMatch.test(f.title + ' ' + f.description)
+      );
+      const sevCls = { critical: 'border-red-200 bg-red-50 text-red-700', warning: 'border-amber-200 bg-amber-50 text-amber-700', info: 'border-blue-200 bg-blue-50 text-blue-700' };
+      document.getElementById('drawerFindings').innerHTML = findings.map(f =>
+        `<div class="border rounded-lg p-3 ${sevCls[f.severity] || sevCls.info} mb-2">
+          <p class="text-xs font-semibold capitalize mb-1">${f.severity}: ${escHtml(f.title)}</p>
+          <p class="text-xs opacity-80 leading-relaxed">${escHtml(f.description)}</p>
+        </div>`
+      ).join('');
+      document.getElementById('drawerNoFindings').classList.toggle('hidden', findings.length > 0);
+
+      // Prometheus chart
+      const chartSection = document.getElementById('drawerChartSection');
+      if (_drawerChart) { _drawerChart.destroy(); _drawerChart = null; }
+      if (_grafanaChartData && region.chartMatch) {
+        const matched = _grafanaChartData.find(c => region.chartMatch.titleRe.test(c.title));
+        const filtered = matched ? { ...matched, datasets: matched.datasets.filter(ds => region.chartMatch.datasetRe.test(ds.label)) } : null;
+        if (filtered && filtered.datasets.length) {
+          chartSection.classList.remove('hidden');
+          _drawerChart = renderSingleChart(document.getElementById('drawerChartCanvas'), filtered, 180);
+          document.getElementById('drawerChartLegend').innerHTML = filtered.datasets.map(ds =>
+            `<span class="flex items-center gap-1.5 text-xs text-gray-500">
+              <span class="w-3 inline-block" style="height:2px;background:${ds.color}"></span>${escHtml(ds.label)}</span>`
+          ).join('');
+        } else { chartSection.classList.add('hidden'); }
+      } else { chartSection.classList.add('hidden'); }
+
+      // Diagnostic file link
+      const fileSection = document.getElementById('drawerFileSection');
+      if (region.diagFile && localFilesData[region.diagFile]) {
+        fileSection.classList.remove('hidden');
+        document.getElementById('drawerFileBtnLabel').textContent = `View ${region.diagFile.replace(/_/g, ' ')}`;
+        document.getElementById('drawerFileBtn').onclick = () => { closeMemoryDrawer(); openViewer(region.diagFile, region.label); };
+      } else { fileSection.classList.add('hidden'); }
+
+      document.getElementById('memoryDrawerBackdrop').classList.remove('hidden');
+      document.getElementById('memoryDrawer').style.transform = 'translateX(0)';
+      document.body.style.overflow = 'hidden';
+    }
+
+    function closeMemoryDrawer() {
+      document.getElementById('memoryDrawerBackdrop').classList.add('hidden');
+      document.getElementById('memoryDrawer').style.transform = 'translateX(100%)';
+      document.body.style.overflow = '';
+    }
+
+    function renderAIResult(result) {
+      if (_aiResultRendered) return;
+      _aiResultRendered = true;
+      _aiResult = result;
+      document.getElementById('aiLoading').classList.add('hidden');
+      document.getElementById('aiResults').classList.remove('hidden');
+
+      document.getElementById('aiSummary').textContent = result.summary || '';
+      document.getElementById('aiRootCause').textContent = result.root_cause || '';
+      document.getElementById('aiThreadAnalysis').textContent = result.thread_analysis || '';
+
+      renderMemoryCards(result.memory_breakdown || []);
+
+      const sevStyles = {
+        critical: { bg: 'bg-red-50 border-red-200',   badge: 'bg-red-100 text-red-700',   dot: 'bg-red-500' },
+        warning:  { bg: 'bg-amber-50 border-amber-200', badge: 'bg-amber-100 text-amber-700', dot: 'bg-amber-500' },
+        info:     { bg: 'bg-blue-50 border-blue-200',  badge: 'bg-blue-100 text-blue-700',  dot: 'bg-blue-500' },
+      };
+      document.getElementById('aiFindings').innerHTML = (result.findings || []).map(f => {
+        const s = sevStyles[f.severity] || sevStyles.info;
+        return `<div class="border ${s.bg} rounded-lg p-3">
+          <div class="flex items-center gap-2 mb-1">
+            <span class="w-2 h-2 rounded-full ${s.dot} shrink-0"></span>
+            <span class="text-xs font-medium px-2 py-0.5 rounded-full ${s.badge} capitalize">${f.severity}</span>
+            <p class="text-sm font-medium text-gray-800">${escHtml(f.title)}</p>
+          </div>
+          <p class="text-xs text-gray-500 leading-relaxed pl-4">${escHtml(f.description)}</p>
+        </div>`;
+      }).join('') || '<p class="text-sm text-gray-400">No significant findings.</p>';
+
+      // No-action banner + recommendations
+      const noActionBanner = document.getElementById('aiNoActionBanner');
+      if (result.no_action_needed) {
+        if (noActionBanner) noActionBanner.classList.remove('hidden');
+        document.getElementById('aiRecommendations').innerHTML =
+          (result.recommendations || []).map(r =>
+            `<li class="text-sm text-gray-500 leading-relaxed">${escHtml(r)}</li>`
+          ).join('') || '<li class="text-sm text-gray-400">No recommendations — system is healthy.</li>';
+      } else {
+        if (noActionBanner) noActionBanner.classList.add('hidden');
+        document.getElementById('aiRecommendations').innerHTML =
+          (result.recommendations || []).map(r =>
+            `<li class="text-sm text-gray-700 leading-relaxed">${escHtml(r)}</li>`
+          ).join('') || '<li class="text-sm text-gray-400">No recommendations.</li>';
+        // Only enable Fix button when action is actually needed
+        enableFixBtn();
+      }
+
+      // Update chat placeholder now that analysis is ready
+      const waitingMsg = document.getElementById('chatWaiting');
+      const readyMsg = document.getElementById('chatReady');
+      if (waitingMsg) waitingMsg.classList.add('hidden');
+      if (readyMsg) readyMsg.classList.remove('hidden');
+    }
+
+    function showAIError(msg) {
+      document.getElementById('aiLoading').classList.add('hidden');
+      document.getElementById('aiError').classList.remove('hidden');
+      document.getElementById('aiErrorMessage').textContent = msg;
+    }
+
+    function resetAIBtn() {
+      const btn = document.getElementById('aiAnalyzeBtn');
+      if (!btn) return;
+      btn.disabled = false;
+      btn.textContent = 'Re-analyze';
+    }
+
+    // ── Code fix ─────────────────────────────────────────────────────────────
+
+    let fixPollTimer = null;
+
+    function enableFixBtn() {
+      const btn = document.getElementById('fixCodeBtn');
+      if (!btn) return;
+      // Only enable if a service is linked (button has onclick handler)
+      if (!btn.hasAttribute('onclick')) return;
+      btn.disabled = false;
+      btn.classList.remove('opacity-50', 'cursor-not-allowed');
+      btn.classList.add('hover:bg-emerald-600');
+    }
+
+    async function triggerCodeFix() {
+      const btn = document.getElementById('fixCodeBtn');
+      btn.disabled = true;
+      btn.classList.add('opacity-50', 'cursor-not-allowed');
+      btn.textContent = 'Working…';
+
+      document.getElementById('fixPanel').classList.remove('hidden');
+      document.getElementById('fixLoading').classList.remove('hidden');
+      document.getElementById('fixDone').classList.add('hidden');
+      document.getElementById('fixError').classList.add('hidden');
+
+      const res = await fetch(`/api/fix-code/${JOB_ID}`, { method: 'POST' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        document.getElementById('fixError').textContent = err.detail || 'Failed to start';
+        document.getElementById('fixError').classList.remove('hidden');
+        document.getElementById('fixLoading').classList.add('hidden');
+        btn.disabled = false;
+        btn.classList.remove('opacity-50', 'cursor-not-allowed');
+        btn.textContent = 'Fix Code & Raise PR';
+        return;
+      }
+      fixPollTimer = setInterval(pollFixStatus, 4000);
+    }
+
+    async function pollFixStatus() {
+      try {
+        const res = await fetch(`/api/fix-status/${JOB_ID}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status === 'done') {
+          clearInterval(fixPollTimer);
+          document.getElementById('fixLoading').classList.add('hidden');
+          document.getElementById('fixDone').classList.remove('hidden');
+          document.getElementById('fixPrLink').href = data.pr_url;
+          document.getElementById('fixCodeBtn').textContent = 'PR Raised ✓';
+        } else if (data.status === 'no_fix') {
+          clearInterval(fixPollTimer);
+          document.getElementById('fixLoading').classList.add('hidden');
+          document.getElementById('fixNoFixReason').textContent = data.error || 'No code changes needed — the application is healthy.';
+          document.getElementById('fixNoFix').classList.remove('hidden');
+          const btn = document.getElementById('fixCodeBtn');
+          btn.textContent = 'No Fix Needed';
+          btn.disabled = true;
+          btn.classList.add('opacity-50', 'cursor-not-allowed');
+        } else if (data.status === 'failed') {
+          clearInterval(fixPollTimer);
+          document.getElementById('fixLoading').classList.add('hidden');
+          document.getElementById('fixError').textContent = data.error || 'Unknown error';
+          document.getElementById('fixError').classList.remove('hidden');
+          const btn = document.getElementById('fixCodeBtn');
+          btn.disabled = false;
+          btn.classList.remove('opacity-50', 'cursor-not-allowed');
+          btn.textContent = 'Retry Fix';
+        }
+      } catch (e) {
+        console.error('Fix poll error:', e);
+      }
+    }
+
+    function escHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // ── Chat ──────────────────────────────────────────────────────────────────
+
+    let _chatBusy = false;
+
+    function chatKeydown(e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendChat();
+      }
+    }
+
+    function _scrollChatToBottom() {
+      const el = document.getElementById('chatMessages');
+      el.scrollTop = el.scrollHeight;
+    }
+
+    function _appendChatBubble(role, htmlContent, id) {
+      const container = document.getElementById('chatMessages');
+      const wrap = document.createElement('div');
+      wrap.className = role === 'user'
+        ? 'flex justify-end'
+        : 'flex justify-start';
+      if (id) wrap.id = id;
+      if (role === 'user') {
+        wrap.innerHTML = `
+          <div class="max-w-[80%] bg-brand-500 text-white text-sm rounded-2xl rounded-tr-sm px-4 py-3 leading-relaxed">
+            ${htmlContent}
+          </div>`;
+      } else {
+        wrap.innerHTML = `
+          <div class="max-w-[85%] bg-white border border-gray-200 text-gray-800 text-sm
+                      rounded-2xl rounded-tl-sm px-4 py-3 leading-relaxed prose prose-sm max-w-none">
+            ${htmlContent}
+          </div>`;
+      }
+      container.appendChild(wrap);
+      _scrollChatToBottom();
+      return wrap;
+    }
+
+    function _renderMarkdown(text) {
+      if (typeof marked !== 'undefined') {
+        return marked.parse(text, { breaks: true });
+      }
+      return escHtml(text).replace(/\n/g, '<br>');
+    }
+
+    async function sendChat(overrideMsg) {
+      if (_chatBusy) return;
+      const input = document.getElementById('chatInput');
+      const msg = overrideMsg !== undefined ? overrideMsg : input.value.trim();
+      if (!msg) return;
+
+      _chatBusy = true;
+      if (overrideMsg === undefined) input.value = '';
+      document.getElementById('chatSendBtn').disabled = true;
+
+      if (overrideMsg === undefined) {
+        _appendChatBubble('user', escHtml(msg).replace(/\n/g, '<br>'));
+      }
+
+      // Typing indicator
+      const loadingId = 'chat-loading-' + Date.now();
+      _appendChatBubble('assistant', `
+        <span class="flex items-center gap-2 text-gray-400">
+          <svg class="w-4 h-4 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+          </svg>
+          Thinking…
+        </span>`, loadingId);
+
+      try {
+        const res = await fetch(`/api/chat/${JOB_ID}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: msg }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: res.statusText }));
+          throw new Error(err.detail || res.statusText);
+        }
+        const data = await res.json();
+
+        // ── Auto-capture flow ─────────────────────────────────────────────────
+        if (data.needs_capture && data.needs_capture.length) {
+          const loadingEl = document.getElementById(loadingId);
+          const captureId = 'chat-capture-' + Date.now();
+          const label = data.capture_label || data.needs_capture.join(', ');
+
+          // Show "Capturing…" status in the assistant bubble
+          const captureBubble = document.createElement('div');
+          captureBubble.id = captureId;
+          captureBubble.className = 'flex justify-start';
+          captureBubble.innerHTML = `
+            <div class="max-w-[85%] bg-amber-50 border border-amber-200 rounded-2xl rounded-tl-sm px-4 py-3 text-sm">
+              <span class="flex items-center gap-2 text-amber-700">
+                <svg class="w-4 h-4 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
+                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+                </svg>
+                Capturing <strong class="font-semibold">${escHtml(label)}</strong> — this may take a minute…
+              </span>
+            </div>`;
+          if (loadingEl) loadingEl.replaceWith(captureBubble);
+          else document.getElementById('chatMessages').appendChild(captureBubble);
+          _scrollChatToBottom();
+
+          // Call /api/capture
+          const capRes = await fetch(`/api/capture/${JOB_ID}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ commands: data.needs_capture }),
+          });
+
+          const captureBubbleEl = document.getElementById(captureId);
+          if (!capRes.ok) {
+            const capErr = await capRes.json().catch(() => ({ detail: capRes.statusText }));
+            if (captureBubbleEl) captureBubbleEl.querySelector('div').innerHTML =
+              `<span class="text-red-600">Capture failed: ${escHtml(capErr.detail || capRes.statusText)}</span>`;
+          } else {
+            const capData = await capRes.json();
+            const capturedNames = (capData.captured || data.needs_capture)
+              .map(c => c.replace(/_/g, ' ')).join(', ');
+            if (captureBubbleEl) captureBubbleEl.querySelector('div').innerHTML =
+              `<span class="text-green-700 flex items-center gap-2">
+                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+                </svg>
+                Captured <strong>${escHtml(capturedNames)}</strong>. Analysing…
+              </span>`;
+            _scrollChatToBottom();
+
+            // Resend the original message now that data is available
+            _chatBusy = false;
+            document.getElementById('chatSendBtn').disabled = false;
+            await sendChat(msg);
+            return;
+          }
+
+          _chatBusy = false;
+          document.getElementById('chatSendBtn').disabled = false;
+          input.focus();
+          return;
+        }
+
+        // ── Normal reply flow ─────────────────────────────────────────────────
+        const loadingEl = document.getElementById(loadingId);
+        if (loadingEl) {
+          const replyEl = document.createElement('div');
+          replyEl.className = 'flex justify-start';
+          replyEl.innerHTML = `
+            <div class="max-w-[85%] bg-white border border-gray-200 text-gray-800 text-sm
+                        rounded-2xl rounded-tl-sm px-4 py-3 leading-relaxed prose prose-sm max-w-none chat-reply">
+              ${_renderMarkdown(data.reply || '')}
+            </div>`;
+          loadingEl.replaceWith(replyEl);
+          _scrollChatToBottom();
+        }
+
+        // Suggested commands banner
+        if (data.suggested_commands && data.suggested_commands.length) {
+          const banner = document.createElement('div');
+          banner.className = 'flex justify-start';
+          const cmdList = data.suggested_commands.join(', ');
+          banner.innerHTML = `
+            <div class="max-w-[85%] bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-sm space-y-2">
+              <p class="text-amber-700 font-medium">More data available on demand</p>
+              <p class="text-amber-600 text-xs">These diagnostics can be captured:
+                <code class="font-mono bg-amber-100 px-1 rounded">${escHtml(cmdList)}</code>
+              </p>
+              <button onclick="captureCommands(${JSON.stringify(data.suggested_commands)})"
+                class="inline-flex items-center gap-1.5 text-xs bg-amber-500 hover:bg-amber-600 text-white
+                       font-medium px-3 py-1.5 rounded-lg transition-colors">
+                Capture now
+              </button>
+            </div>`;
+          document.getElementById('chatMessages').appendChild(banner);
+          _scrollChatToBottom();
+        }
+      } catch (err) {
+        const loadingEl = document.getElementById(loadingId);
+        if (loadingEl) {
+          loadingEl.querySelector('div').innerHTML =
+            `<span class="text-red-500">Error: ${escHtml(err.message)}</span>`;
+        }
+      } finally {
+        _chatBusy = false;
+        document.getElementById('chatSendBtn').disabled = false;
+        input.focus();
+      }
+    }
+
+    async function captureCommands(commands) {
+      const msg = 'Analyse ' + commands.map(c => c.replace(/_/g, ' ')).join(' and ');
+      document.getElementById('chatInput').value = msg;
+      await sendChat();
+    }
+
+    // ── Boot ──────────────────────────────────────────────────────────────────
+
+    renderStatusBadge(currentStatus);
+    renderGrid();
+
+    // Always do an initial poll to get fresh state + restore AI result + chat history
+    poll();
+
+    if (currentStatus === 'running' || currentStatus === 'pending') {
+      startAnimation();
+      pollTimer = setInterval(poll, 4000);
+    } else if (currentStatus === 'completed') {
+      if (downloadStatus === 'downloading') {
+        pollTimer = setInterval(poll, 3000);
+      } else {
+        document.getElementById('actionBar').classList.remove('hidden');
+      }
+    }
+    // for 'failed' status: poll() was already called above
+  </script>
+</body>
+</html>

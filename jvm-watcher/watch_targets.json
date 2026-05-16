@@ -1,0 +1,26 @@
+{
+  "targets": [
+    {
+      "service": "my-service",
+      "namespace": "my-namespace",
+      "pod_prefix": "my-service",
+      "env": "staging",
+      "cluster": "gcp/my-cluster",
+      "interval_minutes": 3,
+      "cooldown_minutes": 30,
+      "memory_threshold_pct": 80.0,
+      "memory_growth_pp": 15.0
+    },
+    {
+      "service": "leaky-service",
+      "namespace": "jvm-demo",
+      "pod_prefix": "leaky-service",
+      "env": "staging",
+      "cluster": "gcp/my-cluster",
+      "interval_minutes": 1,
+      "cooldown_minutes": 5,
+      "memory_threshold_pct": 50.0,
+      "memory_growth_pp": 10.0
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jvm-watcher
+  namespace: test-jvm-watcher-temp
+  labels:
+    app: jvm-watcher
+spec:
+  replicas: 1       # always exactly one per cluster — multiple replicas would double-trigger
+  selector:
+    matchLabels:
+      app: jvm-watcher
+  template:
+    metadata:
+      labels:
+        app: jvm-watcher
+    spec:
+      serviceAccountName: jvm-watcher
+      containers:
+        - name: jvm-watcher
+          image: rahulmurugan96/jvm-watcher:v4
+          imagePullPolicy: Always
+          env:
+            - name: PROMETHEUS_URL
+              value: "http://prometheus-server.prometheus-monitoring:80"
+            - name: JVM_ANALYSER_URL
+              value: "http://35.230.188.153:8080"
+            - name: LOOP_TICK_SECONDS
+              value: "30"
+            - name: DRY_RUN
+              value: "false"
+            - name: TARGETS_FILE
+              value: "/app/watch_targets.json"
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: jvm-watcher-secrets
+                  key: ANTHROPIC_API_KEY
+          volumeMounts:
+            - name: targets
+              mountPath: /app/watch_targets.json
+              subPath: watch_targets.json
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+      volumes:
+        - name: targets
+          configMap:
+            name: jvm-watcher-targets
